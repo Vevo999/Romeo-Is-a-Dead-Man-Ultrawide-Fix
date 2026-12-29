@@ -16,7 +16,6 @@ struct Config {
     std::set<std::string> ignore;
     bool backgrounds = true;    // zoom 16:9 menu backgrounds until they cover the screen
     float videoZoom = 1.0f;     // highest zoom for pre-recorded videos, 1 = show the whole 16:9 video
-    float videoSides = 0.45f;   // brightness of the mirrored sides next to a video, 0 = no mirrored sides
     std::set<std::string> videoNames{"movie", "video", "media", "mp_", "mv_"};
     std::set<std::string> backgroundNames{"bg", "back", "black", "fade", "mask", "noise", "blur", "vignette"};
 };
@@ -37,13 +36,13 @@ struct Margin { float l, t, r, b; };
 
 struct Functions {
     void *setConstraint{}, *setAxis{}, *inViewport{}, *setSize{}, *setAlign{}, *setAnchors{}, *setOffsets{}, *vpSize{}, *vpScale{}, *layoutCDO{}, *geometry{}, *setScale{};
-    // Mirrored video sides. Optional: all of them or none.
-    void *imageClass{}, *spawnCDO{}, *spawn{}, *addToCanvas{}, *setBrush{}, *setTransform{}, *setColor{}, *setOpacity{}, *setVisibility{}, *slotAnchors{}, *slotZ{};
+    // Black video sides. Optional: all of them or none.
+    void *imageClass{}, *spawnCDO{}, *spawn{}, *addToCanvas{}, *setTransform{}, *setColor{}, *setOpacity{}, *setVisibility{}, *slotAnchors{}, *slotZ{};
 };
 inline Functions fn;
 
 struct Tracked { int32_t index; void* obj; void* cls; bool shown; float w, h; int age = 0; bool video = false; };
-struct Mirror { Tracked side[2]; float opacity[2]; uint32_t seen = 0; void* owner = nullptr; };
+struct Sides { Tracked side[2]; float opacity[2]; uint32_t seen = 0; void* owner = nullptr; };
 struct State {
     bool ready = false, failed = false, touched = false, is2D = false;
     int retry = 0, cursor = 0;
@@ -52,7 +51,7 @@ struct State {
     std::unordered_map<void*, std::pair<uint32_t, uint16_t>> kinds;
     std::unordered_map<void*, Tracked> cameras, widgets;
     std::set<std::string> logged;
-    std::unordered_map<void*, Mirror> mirrors;  // video image -> its two mirrored copies
+    std::unordered_map<void*, Sides> sides;  // video image -> the black panels at its sides
     std::unordered_map<void*, std::pair<double, double>> scaled;  // render scale that the fix gave to a widget
 };
 inline State S;
@@ -135,18 +134,18 @@ inline void Init() {
     if (image && statics && canvas) {
         auto want = [](void* cls, const char* n, int parms) {
             void* f = FindFunction(cls, n);
-            return f && (parms ? At<uint16_t>(f, off::FuncParmsSize) == parms : At<uint16_t>(f, off::FuncParmsSize) <= 0x200) ? f : nullptr;
+            return f && (At<uint16_t>(f, off::FuncParmsSize) == parms) ? f : nullptr;
         };
         fn.spawnCDO = At<void*>(statics, off::ClassCDO);
         fn.spawn = want(statics, "SpawnObject", 24); fn.addToCanvas = want(canvas, "AddChildToCanvas", 16);
-        fn.setBrush = want(image, "SetBrush", 0); fn.setColor = want(image, "SetColorAndOpacity", 16);
+        fn.setColor = want(image, "SetColorAndOpacity", 16);
         fn.setTransform = want(image, "SetRenderTransform", 56); fn.setOpacity = want(image, "SetRenderOpacity", 4);
         fn.setVisibility = want(image, "SetVisibility", 1);
         fn.slotAnchors = want(slot, "SetAnchors", 32); fn.slotZ = want(slot, "SetZOrder", 4);
-        bool props = FindProperty(image, "RenderOpacity").offset >= 0 && FindProperty(image, "Visibility").offset >= 0 && FindProperty(image, "Brush").offset >= 0 && FindProperty(image, "ColorAndOpacity").offset >= 0;
-        if (props && fn.spawnCDO && fn.spawn && fn.addToCanvas && fn.setBrush && fn.setColor && fn.setTransform && fn.setOpacity && fn.setVisibility && fn.slotAnchors && fn.slotZ) fn.imageClass = image;
+        bool props = FindProperty(image, "RenderOpacity").offset >= 0 && FindProperty(image, "Visibility").offset >= 0 && FindProperty(image, "ColorAndOpacity").offset >= 0;
+        if (props && fn.spawnCDO && fn.spawn && fn.addToCanvas && fn.setColor && fn.setTransform && fn.setOpacity && fn.setVisibility && fn.slotAnchors && fn.slotZ) fn.imageClass = image;
     }
-    if (!fn.imageClass) Log("WARNING: mirrored video sides are not available.");
+    if (!fn.imageClass) Log("WARNING: black video sides are not available.");
     auto c = FindProperty(cam, "bConstrainAspectRatio");
     if (G.constrainMask && (uint32_t(c.offset + c.byteOffset) != G.constrainField || c.mask != 1)) G.constrainMask = nullptr;
     Log("Camera cuts: %s", G.constrainMask ? "immediate" : "by scan");
@@ -233,7 +232,7 @@ inline void SetScale(void* w, double x, double y) {
 
 inline std::string Lower(std::string s) { for (char& c : s) c = char(tolower(c)); return s; }
 
-struct Walk { Geometry screen; std::string cls; bool hud, first = true, video = false; void *canvas = nullptr, *tree = nullptr; float opacity = 1; void* owner = nullptr; };
+struct Walk { Geometry screen; std::string cls; bool hud, first = true, video = false; void *canvas = nullptr, *tree = nullptr; float opacity = 1; void* owner = nullptr; bool darkBackdrop = true; };
 
 inline void* BrushResource(void* w) {
     auto brush = FindProperty(ClassOf(w), "Brush");
@@ -241,28 +240,30 @@ inline void* BrushResource(void* w) {
     auto r = type ? FindProperty(type, "ResourceObject") : Property{};
     return r.offset >= 0 ? At<void*>(w, brush.offset + r.offset) : nullptr;
 }
-inline void CopyBrush(void* from, void* to) {
-    alignas(16) uint8_t p[0x200] = {};
-    memcpy(p, Ptr<uint8_t>(from, "Brush"), At<uint16_t>(fn.setBrush, off::FuncParmsSize));
-    Call(to, fn.setBrush, p);
+// Color of a picture without a texture: the brush tint times the widget color.
+inline void SolidColor(void* w, float out[4]) {
+    auto brush = FindProperty(ClassOf(w), "Brush");
+    void* type = brush.raw ? At<void*>(brush.raw, off::StructType) : nullptr;
+    auto tint = type ? FindProperty(type, "TintColor") : Property{};
+    auto* color = Ptr<float>(w, "ColorAndOpacity");
+    for (int i = 0; i < 4; ++i) out[i] = (color ? color[i] : 1) * (tint.offset >= 0 ? (&At<float>(w, brush.offset + tint.offset))[i] : 1);
 }
 
-// Continues a 16:9 video to both sides with a darker, mirrored copy of the same picture.
+// Black panels to the left and right of a 16:9 video, so that the 3D scene never shows there.
 // The video itself stays whole and keeps its size.
-inline void MirrorVideo(void* video, const Walk& ctx) {
-    if (!fn.imageClass || cfg.videoSides <= 0 || S.slateW <= S.boxW + 1 || !ctx.canvas || !ctx.tree) return;
+inline void BlackSides(void* video, const Walk& ctx) {
+    if (!fn.imageClass || S.slateW <= S.boxW + 1 || !ctx.canvas || !ctx.tree) return;
     Geometry c = GeometryOf(ctx.canvas);
     const float sw = ctx.screen.w * ctx.screen.scale, cw = c.w * c.scale;
     if (std::fabs(cw - sw) > sw * 0.02f || std::fabs(c.x - ctx.screen.x) > sw * 0.02f) return;  // the canvas must be the 16:9 area
-    Mirror& m = S.mirrors[video];
+    Sides& m = S.sides[video];
     if (m.owner != ctx.owner || !m.side[0].obj || !Alive(m.side[0]) || !Alive(m.side[1])) {
         m = {};
         for (int i = 0; i < 2; ++i) {
             struct { void *cls, *outer, *ret; } sp{fn.imageClass, ctx.tree, nullptr};
             Call(fn.spawnCDO, fn.spawn, &sp);
-            if (!sp.ret) { fn.imageClass = nullptr; S.mirrors.erase(video); Log("WARNING: could not create the video sides."); return; }
-            CopyBrush(video, sp.ret);
-            struct { double t[2], s[2], shear[2]; float angle; float pad; } tr{{i ? c.w : -c.w, 0}, {-1, 1}, {0, 0}, 0, 0};
+            if (!sp.ret) { fn.imageClass = nullptr; S.sides.erase(video); Log("WARNING: could not create the video sides."); return; }
+            struct { double t[2], s[2], shear[2]; float angle; float pad; } tr{{i ? c.w : -c.w, 0}, {1, 1}, {0, 0}, 0, 0};
             Call(sp.ret, fn.setTransform, &tr);
             struct { void *content, *slot; } add{sp.ret, nullptr};
             Call(ctx.canvas, fn.addToCanvas, &add);
@@ -270,6 +271,9 @@ inline void MirrorVideo(void* video, const Walk& ctx) {
                 Anchors fill{{0, 0}, {1, 1}}; Margin none{0, 0, 0, 0};
                 Call(add.slot, fn.slotAnchors, &fill);
                 Call(add.slot, fn.setOffsets, &none);
+                // Behind everything, unless the game's own backdrop is not dark.
+                int32_t z = ctx.darkBackdrop ? -1000 : 1000;
+                Call(add.slot, fn.slotZ, &z);
             }
             m.side[i] = {At<int32_t>(sp.ret, 0x0C), sp.ret, ClassOf(sp.ret), true, 0, 0};
             m.opacity[i] = -1;
@@ -279,20 +283,19 @@ inline void MirrorVideo(void* video, const Walk& ctx) {
     }
     m.seen = S.frame;
     auto* color = Ptr<float>(video, "ColorAndOpacity");
-    float dark[4] = {color[0] * cfg.videoSides, color[1] * cfg.videoSides, color[2] * cfg.videoSides, color[3]};
+    float dark[4] = {0, 0, 0, color[3]};
     for (int i = 0; i < 2; ++i) {
         void* o = m.side[i].obj;
-        if (BrushResource(o) != BrushResource(video)) CopyBrush(video, o);
         if (memcmp(Ptr<float>(o, "ColorAndOpacity"), dark, sizeof dark)) Call(o, fn.setColor, dark);
         if (m.opacity[i] != ctx.opacity) { float v = m.opacity[i] = ctx.opacity; Call(o, fn.setOpacity, &v); }
         uint8_t show = 3;  // HitTestInvisible
         if (*Ptr<uint8_t>(o, "Visibility") != show) Call(o, fn.setVisibility, &show);
     }
 }
-inline void HideUnusedMirrors(void* owner) {
-    for (auto it = S.mirrors.begin(); it != S.mirrors.end();) {
-        Mirror& m = it->second;
-        if (!Alive(m.side[0]) || !Alive(m.side[1])) { it = S.mirrors.erase(it); continue; }
+inline void HideUnusedSides(void* owner) {
+    for (auto it = S.sides.begin(); it != S.sides.end();) {
+        Sides& m = it->second;
+        if (!Alive(m.side[0]) || !Alive(m.side[1])) { it = S.sides.erase(it); continue; }
         if (m.owner == owner && m.seen != S.frame)
             for (auto& s : m.side) {
                 uint8_t hide = 1;  // Collapsed
@@ -301,8 +304,8 @@ inline void HideUnusedMirrors(void* owner) {
         ++it;
     }
 }
-inline bool IsMirror(void* w) {
-    for (auto& e : S.mirrors) if (e.second.side[0].obj == w || e.second.side[1].obj == w) return true;
+inline bool IsSide(void* w) {
+    for (auto& e : S.sides) if (e.second.side[0].obj == w || e.second.side[1].obj == w) return true;
     return false;
 }
 
@@ -325,15 +328,20 @@ inline void FixImage(void* w, Walk& ctx, bool movie) {
     const bool video = whole && res && (media || (movie && !named));
     const bool band = !whole && (ih <= sh * 0.12f || (ih <= sh * 0.25f && (named || !res)));
 
+    float solid[4] = {};
+    if (whole && !res) {
+        SolidColor(w, solid);
+        if (solid[3] > 0.01f) ctx.darkBackdrop = std::max({solid[0], solid[1], solid[2]}) < 0.02f;
+    }
     double zoom = std::max(1.0, double(S.slateW / S.boxW * sw / iw)), x = 1, y = 1;
     if (video) x = y = std::min(zoom, double(cfg.videoZoom));
     else if (whole && (first || named || !res)) x = y = zoom;
     else if (band) x = zoom;
     if (cfg.logWidgets && S.logged.size() < 2000 && S.logged.insert(ctx.cls + "/" + name + "/" + resName).second)
-        Log("  %s: %s [%s] %.0fx%.0f of %.0fx%.0f%s -> %.3f x %.3f", ctx.cls.c_str(), name.c_str(), resName.c_str(), iw, ih, sw, sh,
-            video ? " video" : first ? " first" : "", x, y);
+        Log("  %s: %s [%s] %.0fx%.0f of %.0fx%.0f%s -> %.3f x %.3f, color %.2f %.2f %.2f %.2f", ctx.cls.c_str(), name.c_str(), resName.c_str(), iw, ih, sw, sh,
+            video ? " video" : first ? " first" : "", x, y, solid[0], solid[1], solid[2], solid[3]);
     if (x > 1 || S.scaled.count(w)) SetScale(w, x, y);
-    if (video) { ctx.video = true; if (x < zoom - 0.01) MirrorVideo(w, ctx); }
+    if (video) { ctx.video = true; if (x < zoom - 0.01) BlackSides(w, ctx); }
 }
 
 inline void WalkImages(void* w, Walk& ctx, bool movie, int depth = 0) {
@@ -341,7 +349,7 @@ inline void WalkImages(void* w, Walk& ctx, bool movie, int depth = 0) {
     uint16_t k = KindOf(ClassOf(w));
     if (k & (Ignored | FullWidth)) return;
     if (auto* v = Ptr<uint8_t>(w, "Visibility"); v && (*v == 1 || *v == 2)) return;  // collapsed or hidden
-    if ((k & Image) && IsMirror(w)) return;
+    if ((k & Image) && IsSide(w)) return;
     struct Restore { Walk& c; void *canvas, *tree; float opacity; ~Restore() { c.canvas = canvas; c.tree = tree; c.opacity = opacity; } } restore{ctx, ctx.canvas, ctx.tree, ctx.opacity};
     if (k & Canvas) { ctx.canvas = w; ctx.opacity = 1; }
     else if (auto* o = Ptr<float>(w, "RenderOpacity")) ctx.opacity *= *o;
@@ -364,7 +372,7 @@ inline void FixBackgrounds(Tracked& t, uint16_t k) {
     if (std::fabs(aspect - TARGET) > 0.02f) return;  // the 16:9 size is not in effect yet
     ctx.owner = t.obj;
     WalkImages(t.obj, ctx, false);
-    if (t.video || ctx.video) HideUnusedMirrors(t.obj);
+    if (t.video || ctx.video) HideUnusedSides(t.obj);
     t.video = ctx.video;
 }
 

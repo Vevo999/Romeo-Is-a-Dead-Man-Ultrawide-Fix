@@ -32,9 +32,9 @@ static void ProcessEvent(void* o, void* f, void* p) {
     else if (n == "GetCachedGeometry") memcpy(p, (uint8_t*)o + 0x400, 20);
     else if (n == "SpawnObject") { auto* w = New(At<void*>(p, 0), "Spawned"); At<void*>(p, 16) = w; At<double>(w, 0x310) = At<double>(w, 0x318) = 1; At<double>(w, 0x340) = At<double>(w, 0x348) = 0.5; At<float>(w, 0x360) = 1; }
     else if (n == "AddChildToCanvas") { auto& a = At<Array>(o, 0x100); void* sl = New(slotClass, "NewSlot"); At<void*>(sl, 0x30) = At<void*>(p, 0); auto** d = new void*[a.num + 1]; memcpy(d, a.data, a.num * 8); d[a.num] = sl; a = {d, a.num + 1, a.num + 1}; At<void*>(p, 8) = sl; }
-    else if (n == "SetBrush") memcpy((uint8_t*)o + 0x180, p, 0x40);
     else if (n == "SetColorAndOpacity") memcpy((uint8_t*)o + 0x370, p, 16);
     else if (n == "SetRenderTransform") memcpy((uint8_t*)o + 0x300, p, 52);
+    else if (n == "SetZOrder") At<int>(o, 0x80) = *(int*)p;
     else if (n == "SetVisibility") At<uint8_t>(o, 0x364) = *(uint8_t*)p;
     else if (n == "SetRenderScale") memcpy((uint8_t*)o + 0x310, p, 16);
     else if (n == "SetOffsets") memcpy((uint8_t*)o + 0x38, p, 16);
@@ -56,11 +56,11 @@ int main() {
     Func(uw, "IsInViewport", 1); Func(uw, "SetDesiredSizeInViewport", 16); Func(uw, "SetAlignmentInViewport", 16); Func(uw, "SetAnchorsInViewport", 32); Func(cs, "SetOffsets", 16); Func(lib, "GetViewportSize", 24); Func(lib, "GetViewportScale", 12);
     for (const char* n : {"RenderTransform", "RenderTransformPivot"}) Prop(uw, n, n[15] ? 0x340 : 0x300);
     Func(uw, "SetRenderScale", 16); Func(uw, "GetCachedGeometry", 0x38);
-    auto *imgC = Class("Image"), *brush = Class("SlateBrush"), *tex = Class("Texture2D"); Prop(imgC, "Brush", 0x180); Prop(brush, "ResourceObject", 0x20);
+    auto *imgC = Class("Image"), *brush = Class("SlateBrush"), *tex = Class("Texture2D"); Prop(imgC, "Brush", 0x180); Prop(brush, "ResourceObject", 0x20); Prop(brush, "TintColor", 0x30);
     Prop(imgC, "RenderTransform", 0x300); Prop(imgC, "RenderTransformPivot", 0x340);
     At<void*>(FindProperty(imgC, "Brush").raw, off::StructType) = brush;
     slotClass = cs; auto* gs = Class("GameplayStatics"); Func(gs, "SpawnObject", 24); Func(cp, "AddChildToCanvas", 16);
-    Func(imgC, "SetBrush", 0x40); Func(imgC, "SetColorAndOpacity", 16); Func(imgC, "SetRenderTransform", 56); Func(imgC, "SetRenderOpacity", 4); Func(imgC, "SetVisibility", 1); Func(imgC, "SetRenderScale", 16); Func(cs, "SetAnchors", 32); Func(cs, "SetZOrder", 4);
+    Func(imgC, "SetColorAndOpacity", 16); Func(imgC, "SetRenderTransform", 56); Func(imgC, "SetRenderOpacity", 4); Func(imgC, "SetVisibility", 1); Func(imgC, "SetRenderScale", 16); Func(cs, "SetAnchors", 32); Func(cs, "SetZOrder", 4);
     Prop(imgC, "RenderOpacity", 0x360); Prop(imgC, "Visibility", 0x364); Prop(imgC, "ColorAndOpacity", 0x370);
     G.constrainMask = &patchByte; G.constrainField = 0x269;
     auto *E = New(eng, "E"), *V = New(vpc, "V"), *W = New(wld, "W"), *I = New(gi, "I"), *L = New(lp, "L"), *P = New(pcc, "P"), *C = New(cine, "Cam");
@@ -105,9 +105,10 @@ int main() {
     CHECK(patchByte == 0);
     std::vector<uint8_t*> sides; for (int i = 0; i < arr.numElements; ++i) if (made(i) && ObjName(made(i)) == "Spawned") sides.push_back((uint8_t*)made(i));
     CHECK(sides.size() == 2);  // one pair, for the video only, and never created again
-    CHECK(At<double>(sides[0], 0x300) == -1920 && At<double>(sides[1], 0x300) == 1920 && sx(sides[0]) == -1 && sy(sides[0]) == 1);
-    CHECK(At<void*>(sides[0], 0x1A0) == At<void*>(film, 0x1A0)); CHECK(fabs(At<float>(sides[0], 0x370) - 0.45) < 0.001 && At<float>(sides[0], 0x37C) == 1); CHECK(sides[0][0x364] == 3);
-    At<void*>(film, 0x1A0) = New(tex, "MI_Film2"); fix::Update(E); CHECK(At<void*>(sides[1], 0x1A0) == At<void*>(film, 0x1A0));
+    CHECK(At<double>(sides[0], 0x300) == -1920 && At<double>(sides[1], 0x300) == 1920 && sx(sides[0]) == 1 && sy(sides[0]) == 1);
+    CHECK(At<void*>(sides[0], 0x1A0) == nullptr && At<float>(sides[0], 0x370) == 0 && At<float>(sides[0], 0x378) == 0 && At<float>(sides[0], 0x37C) == 1);  // solid black
+    CHECK(At<int>(((void**)At<Array>(At<void*>(At<void*>(onScreen[2], 0x100), 0x30), 0x100).data)[1], 0x80) == -1000); CHECK(sides[0][0x364] == 3);
+    At<float>(film, 0x37C) = 0.5; fix::Update(E); CHECK(At<float>(sides[1], 0x37C) == 0.5);  // fades with the video
     film[0x364] = 1; fix::Update(E); CHECK(sides[0][0x364] == 1 && sides[1][0x364] == 1); film[0x364] = 0; fix::Update(E);
     for (int i = 0; i < 9; ++i) fix::Update(E);
     CHECK(sides[0][0x364] == 3); CHECK(calls["SpawnObject"] == 2);

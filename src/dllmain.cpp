@@ -39,7 +39,6 @@ static DWORD WINAPI Start(void*) {
     cfg.backgrounds = flag(L"Interface", L"Backgrounds", 1);
     cfg.backgroundNames = ReadList(ini.c_str(), L"BackgroundNames", cfg.backgroundNames);
     cfg.videoZoom = float(std::clamp(flag(L"Video", L"MaxZoom", 100), 100u, 400u)) / 100.0f;
-    cfg.videoSides = float(std::min(flag(L"Video", L"Sides", 45), 100u)) / 100.0f;
     cfg.ignore = ReadList(ini.c_str(), L"Ignore", {});
 
     fix::logFile = _wfopen((dir + L"RomeoUltrawide.log").c_str(), L"w");
