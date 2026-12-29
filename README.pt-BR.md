@@ -10,7 +10,7 @@ Faz *Romeo Is a Dead Man* preencher telas 21:9 e 32:9, com o HUD e os menus na p
 
 Para a versão Steam no Windows, versão **1.5.1** do jogo. A instalação tem [4 passos](#instalação).
 
-> **Situação:** o fix roda no jogo real em 3440x1440 (21:9). Falta testar as cutscenes em vídeo, 32:9 e o jogo completo. Se algo aparecer errado, [abra uma issue](https://github.com/Vevo999/Romeo-Is-a-Dead-Man-Ultrawide-Fix/issues).
+> **Situação:** o fix roda no jogo real em 3440x1440 (21:9). Falta testar as cutscenes em vídeo, o HUD nas bordas da tela, 32:9 e o jogo completo. Se algo aparecer errado, [abra uma issue](https://github.com/Vevo999/Romeo-Is-a-Dead-Man-Ultrawide-Fix/issues).
 
 ## O que foi corrigido
 
@@ -20,8 +20,8 @@ Para a versão Steam no Windows, versão **1.5.1** do jogo. A instalação tem [
 | **Campo de visão** | Pode cortar em cima e embaixo ao tirar as barras | Mantém a altura completa e mostra mais nas laterais |
 | **Cutscenes em tempo real** | Barras pretas | Preenchem a tela sem esticar, inclusive logo após um corte de câmera |
 | **Cutscenes em vídeo** | 16:9 | Aparecem inteiras, sem cortar nem esticar. As laterais ficam pretas |
-| **HUD** | Esticado e fora do lugar sem as barras | Mantém a proporção 16:9, no centro |
-| **Números de dano e marcadores** | Aparecem longe do inimigo | Posicionados na mesma área 16:9 do HUD |
+| **HUD** | Esticado e fora do lugar sem as barras | Vida, armas e avisos vão para as bordas reais da tela, no tamanho original |
+| **Números de dano e marcadores** | Aparecem longe do inimigo | Ficam onde o jogo os coloca, na área 16:9 |
 | **Menus** | Esticados | Mantêm a proporção, e os fundos de tela cheia são ampliados até as bordas |
 | **Fades e barras de cinema** | Cobrem só o meio da tela | Cobrem a tela inteira |
 | **Menu de pausa, pausa das cutscenes e opções** | O fundo para antes das bordas | O fundo vai até as bordas |
@@ -84,6 +84,8 @@ Edite o `RomeoUltrawide.ini` e reinicie o jogo.
 | `[Interface] Ignore` | Telas em que o fix não deve mexer |
 | `[Interface] Backgrounds` | `0` deixa os fundos dos menus em 16:9 |
 | `[Interface] BackgroundNames` | Palavras que identificam um fundo pelo nome da imagem |
+| `[HUD] Edges` | Quanto o HUD vai para as bordas da tela: `100` até o fim, `50` metade, `0` fica na área 16:9 central |
+| `[HUD] Keep` | Partes do HUD que ficam no lugar, como a mira e os marcadores de inimigos |
 | `[Video] MaxZoom` | `100` nunca esconde nada. `135` preenche 21:9, mas esconde o topo e a base do vídeo |
 | `[General] LogWidgets` | `1` escreve o nome de cada tela no log |
 | `[General] ScanPerFrame` | Menor é mais leve. Maior corrige telas novas mais rápido |
@@ -103,7 +105,6 @@ Apague `RomeoUltrawide.asi`, `RomeoUltrawide.ini`, `RomeoUltrawide.log` e `Romeo
 
 ## Limites conhecidos
 
-- O HUD fica na área 16:9 central e não vai para as bordas.
 - Os fundos dos menus são ampliados, então as bordas de cima e de baixo deles saem da tela. Textos, botões e figuras na frente não são afetados.
 - Uma tela nova pode levar alguns quadros para ser corrigida.
 - O modo foto, adicionado depois da versão 1.4.2, segue as regras gerais e não tem tratamento próprio.

@@ -36,6 +36,7 @@ static void ProcessEvent(void* o, void* f, void* p) {
     else if (n == "SetRenderTransform") memcpy((uint8_t*)o + 0x300, p, 52);
     else if (n == "SetZOrder") At<int>(o, 0x80) = *(int*)p;
     else if (n == "SetVisibility") At<uint8_t>(o, 0x364) = *(uint8_t*)p;
+    else if (n == "SetRenderTranslation") memcpy((uint8_t*)o + 0x300, p, 16);
     else if (n == "SetRenderScale") memcpy((uint8_t*)o + 0x310, p, 16);
     else if (n == "SetOffsets") memcpy((uint8_t*)o + 0x38, p, 16);
     else if (n == "SetDesiredSizeInViewport") memcpy((uint8_t*)o + 0x500, p, 16);
@@ -55,7 +56,7 @@ int main() {
     Prop(uw, "WidgetTree", 0x100); Prop(uw, "Slot", 0x28); Prop(ps, "Content", 0x30); Prop(cs, "LayoutData", 0x38); Prop(pw, "Slots", 0x100); Prop(wt, "RootWidget", 0x30);
     Func(uw, "IsInViewport", 1); Func(uw, "SetDesiredSizeInViewport", 16); Func(uw, "SetAlignmentInViewport", 16); Func(uw, "SetAnchorsInViewport", 32); Func(cs, "SetOffsets", 16); Func(lib, "GetViewportSize", 24); Func(lib, "GetViewportScale", 12);
     for (const char* n : {"RenderTransform", "RenderTransformPivot"}) Prop(uw, n, n[15] ? 0x340 : 0x300);
-    Func(uw, "SetRenderScale", 16); Func(uw, "GetCachedGeometry", 0x38);
+    Func(uw, "SetRenderTranslation", 16); Func(uw, "SetRenderScale", 16); Func(uw, "GetCachedGeometry", 0x38);
     auto *imgC = Class("Image"), *brush = Class("SlateBrush"), *tex = Class("Texture2D"); Prop(imgC, "Brush", 0x180); Prop(brush, "ResourceObject", 0x20); Prop(brush, "TintColor", 0x30);
     Prop(imgC, "RenderTransform", 0x300); Prop(imgC, "RenderTransformPivot", 0x340);
     At<void*>(FindProperty(imgC, "Brush").raw, off::StructType) = brush;
@@ -115,5 +116,23 @@ int main() {
     vpW = 5120; for (int i = 0; i < 9; ++i) fix::Update(E); CHECK(fabs(sx(velvet) - 2) < 0.001); CHECK(sx(film) == 1);
     At<double>(velvet, 0x310) = 1.7; for (int i = 0; i < 9; ++i) fix::Update(E); CHECK(sx(velvet) == 1.7); At<double>(velvet, 0x310) = 2;  // animated by the game
     vpW = 2560; for (int i = 0; i < 9; ++i) fix::Update(E); CHECK(sx(velvet) == 1 && sx(film) == 1 && patchByte == 1);
+    // HUD: parts go to the real edges and markers stay.
+    vpW = 3440; for (void*& w : onScreen) w = nullptr;
+    auto part = [&](const char* n, float x, float w16) { auto* w = New(uw, n); geo(w, w16, 100, 440 + x * 4 / 3, 50); return w; };
+    auto *life = part("LifeGauge", 40, 400), *ammo = part("WeaponQuick", 1500, 380), *mid = part("Notice", 800, 320), *lock = part("WB_Lockon", 200, 50), *foe = part("Bubble", 300, 60);
+    auto* hudW = screen("WB_PlayerHUD_New_C2", {life, ammo, mid, lock, foe}); At<void*>(hudW, off::ObjClass) = Class("WB_PlayerHUD_New_C", uw);
+    auto slotOf = [&](int i) { return (uint8_t*)At<Array>(At<void*>(At<void*>(hudW, 0x100), 0x30), 0x100).data[i]; };
+    uint8_t* kids[] = {life, ammo, mid, lock, foe}; float at[] = {40, -420, 800, 200, 300};
+    for (int i = 0; i < 5; ++i) { At<void*>(kids[i], 0x28) = slotOf(i); At<float>(slotOf(i), 0x38) = at[i]; At<float>(slotOf(i), 0x40) = 77; }
+    auto x = [&](int i) { return At<float>(slotOf(i), 0x38); };
+    onScreen[0] = hudW; for (int i = 0; i < 3; ++i) fix::Update(E);
+    CHECK(fabs(x(0) - (40 - 330)) < 0.1 && fabs(x(1) - (-420 + 330)) < 0.1 && x(2) == 800 && x(3) == 200); CHECK(At<float>(slotOf(0), 0x40) == 77);  // width kept
+    for (int i = 0; i < 40; ++i) fix::Update(E);
+    CHECK(fabs(x(0) + 290) < 0.1);
+    At<float>(slotOf(0), 0x38) = 60; fix::Update(E); CHECK(fabs(x(0) - (60 - 330)) < 0.1);  // the game places it again
+    for (int i = 0; i < 20; ++i) { At<float>(slotOf(4), 0x38) = 300 + float(i); fix::Update(E); }
+    CHECK(x(4) == 319);  // follows an enemy
+    At<void*>(P, 0x108) = New(paper, "R2"); fix::Update(E); CHECK(fabs(x(0) - 60) < 0.1); At<void*>(P, 0x108) = nullptr;
+    vpW = 2560; for (int i = 0; i < 2; ++i) fix::Update(E); CHECK(fabs(x(0) - 60) < 0.1 && fabs(x(1) + 420) < 0.1);
     puts(bad ? "FAILED" : "all checks passed"); return bad;
 }

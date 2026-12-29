@@ -15,6 +15,10 @@ struct Config {
     std::set<std::string> fullWidth{"WB_Fade_C", "WB_CinemaScope_C", "WB_CinematicPauseMenu_C", "WB_SimplePauseMenu_C", "WB_PauseMenu_Option2_C"};
     std::set<std::string> ignore;
     bool backgrounds = true;    // zoom 16:9 menu backgrounds until they cover the screen
+    float hudShift = 1.0f;      // how far the HUD parts go to the real screen edges, 0 = stay in the 16:9 area
+    std::set<std::string> hudClasses{"WB_PlayerHUD_New_C", "WB_PlayerHUD_Horror_C"};
+    // HUD parts that follow something in the scene or belong to the center.
+    std::set<std::string> hudKeep{"lockon", "3dicon", "damage", "enemy", "reticle", "speech", "compass", "marker", "target", "keepout"};
     float videoZoom = 1.0f;     // highest zoom for pre-recorded videos, 1 = show the whole 16:9 video
     std::set<std::string> videoNames{"movie", "video", "media", "mp_", "mv_"};
     std::set<std::string> backgroundNames{"bg", "back", "black", "fade", "mask", "noise", "blur", "vignette"};
@@ -28,14 +32,14 @@ inline void Log(const char* f, ...) {
 }
 
 constexpr float TARGET = 16.0f / 9.0f;
-enum Kind : uint16_t { None = 0, Camera = 1, Widget = 2, Panel = 4, CanvasSlot = 8, Paper = 16, FullWidth = 32, Ignored = 64, Known = 128, Image = 256, Hud = 512, Movie = 1024, Canvas = 2048 };
+enum Kind : uint16_t { None = 0, Camera = 1, Widget = 2, Panel = 4, CanvasSlot = 8, Paper = 16, FullWidth = 32, Ignored = 64, Known = 128, Image = 256, Hud = 512, Movie = 1024, Canvas = 2048, HudRoot = 4096 };
 
 struct Vec2 { double x, y; };
 struct Anchors { Vec2 min, max; };
 struct Margin { float l, t, r, b; };
 
 struct Functions {
-    void *setConstraint{}, *setAxis{}, *inViewport{}, *setSize{}, *setAlign{}, *setAnchors{}, *setOffsets{}, *vpSize{}, *vpScale{}, *layoutCDO{}, *geometry{}, *setScale{};
+    void *setConstraint{}, *setAxis{}, *inViewport{}, *setSize{}, *setAlign{}, *setAnchors{}, *setOffsets{}, *vpSize{}, *vpScale{}, *layoutCDO{}, *geometry{}, *setScale{}, *setTranslation{};
     // Black video sides. Optional: all of them or none.
     void *imageClass{}, *spawnCDO{}, *spawn{}, *addToCanvas{}, *setTransform{}, *setColor{}, *setOpacity{}, *setVisibility{}, *slotAnchors{}, *slotZ{};
 };
@@ -43,6 +47,11 @@ inline Functions fn;
 
 struct Tracked { int32_t index; void* obj; void* cls; bool shown; float w, h; int age = 0; bool video = false; };
 struct Sides { Tracked side[2]; float opacity[2]; uint32_t seen = 0; void* owner = nullptr; };
+struct HudPart {
+    Tracked ref; int side = 0; bool known = false, dynamic = false;
+    float base[2] = {}, applied = 0;  // canvas offsets (left, right) without the shift, and the shift
+    int moves = 0; uint32_t lastMove = 0;
+};
 struct State {
     bool ready = false, failed = false, touched = false, is2D = false;
     int retry = 0, cursor = 0;
@@ -51,6 +60,7 @@ struct State {
     std::unordered_map<void*, std::pair<uint32_t, uint16_t>> kinds;
     std::unordered_map<void*, Tracked> cameras, widgets;
     std::set<std::string> logged;
+    std::unordered_map<void*, HudPart> hud;
     std::unordered_map<void*, Sides> sides;  // video image -> the black panels at its sides
     std::unordered_map<void*, std::pair<double, double>> scaled;  // render scale that the fix gave to a widget
 };
@@ -72,6 +82,7 @@ inline uint16_t KindOf(void* cls) {
         else if (n == "CanvasPanel") k |= Canvas;
         if (n.starts_with("WB_") && n.find("HUD") != n.npos) k |= Hud;
         if (n.starts_with("WB_") && (n.find("Movie") != n.npos || n.find("Video") != n.npos)) k |= Movie;
+        if (cfg.hudClasses.count(n)) k |= HudRoot;
         if (cfg.fullWidth.count(n)) k |= FullWidth;
         if (cfg.ignore.count(n)) k |= Ignored;
     }
@@ -127,6 +138,7 @@ inline void Init() {
     NeedProperty(panel, "Slots"); NeedProperty(tree, "RootWidget");
     if (!fn.layoutCDO) S.failed = true;
     fn.setScale = Need(uw, "SetRenderScale", 16);
+    fn.setTranslation = Need(uw, "SetRenderTranslation", 16);
     fn.geometry = FindFunction(uw, "GetCachedGeometry");
     NeedProperty(uw, "RenderTransform"); NeedProperty(uw, "RenderTransformPivot");
     int g = fn.geometry ? At<uint16_t>(fn.geometry, off::FuncParmsSize) : 0;
@@ -326,7 +338,7 @@ inline void FixImage(void* w, Walk& ctx, bool movie) {
     bool media = res && ObjName(ClassOf(res)) == "MediaTexture";
     if (res) for (auto& t : cfg.videoNames) media |= Lower(resName).find(Lower(t)) != std::string::npos;
     const bool video = whole && res && (media || (movie && !named));
-    const bool band = !whole && (ih <= sh * 0.12f || (ih <= sh * 0.25f && (named || !res)));
+    const bool band = ctx.owner && !whole && (ih <= sh * 0.16f || (ih <= sh * 0.25f && (named || !res)));
 
     float solid[4] = {};
     if (whole && !res) {
@@ -336,7 +348,7 @@ inline void FixImage(void* w, Walk& ctx, bool movie) {
     double zoom = std::max(1.0, double(S.slateW / S.boxW * sw / iw)), x = 1, y = 1;
     if (video) x = y = std::min(zoom, double(cfg.videoZoom));
     else if (whole && (first || named || !res)) x = y = zoom;
-    else if (band) x = zoom;
+    else if (band) { x = zoom; if (res) y = zoom; }  // a plain color can be widened, a picture keeps its proportions
     if (cfg.logWidgets && S.logged.size() < 2000 && S.logged.insert(ctx.cls + "/" + name + "/" + resName).second)
         Log("  %s: %s [%s] %.0fx%.0f of %.0fx%.0f%s -> %.3f x %.3f, color %.2f %.2f %.2f %.2f", ctx.cls.c_str(), name.c_str(), resName.c_str(), iw, ih, sw, sh,
             video ? " video" : first ? " first" : "", x, y, solid[0], solid[1], solid[2], solid[3]);
@@ -376,9 +388,110 @@ inline void FixBackgrounds(Tracked& t, uint16_t k) {
     t.video = ctx.video;
 }
 
+// ---- HUD -------------------------------------------------------------------
+// Moves each HUD part from the edge of the 16:9 area to the real edge of the screen. Sizes do not change.
+
+inline bool KeepsPlace(void* w) {
+    std::string key = Lower(ObjName(w) + " " + ObjName(ClassOf(w)));
+    for (auto& t : cfg.hudKeep) if (key.find(Lower(t)) != key.npos) return true;
+    return false;
+}
+
+inline void ShiftPart(void* w, HudPart& p, float shift) {
+    void* slot = GetObj(w, "Slot");
+    if (slot && (KindOf(ClassOf(slot)) & CanvasSlot)) {
+        auto* layout = Ptr<Margin>(slot, "LayoutData");                 // FAnchorData: Offsets, Anchors, Alignment
+        auto* anchor = &At<double>(layout, 16);
+        const bool stretched = std::fabs(anchor[2] - anchor[0]) > 0.001;  // then "right" is a margin, not a width
+        const float right = stretched ? layout->r : 0;
+        float dl = layout->l - (p.base[0] + p.applied), dr = right - (p.base[1] - (stretched ? p.applied : 0));
+        if (std::fabs(dl) > 0.01f || std::fabs(dr) > 0.01f) {           // the game moved it
+            p.moves = S.frame - p.lastMove < 10 ? p.moves + 1 : 1;
+            p.lastMove = S.frame;
+            // An absolute position overwrites the shift, a small step keeps it.
+            const bool kept = p.applied != 0 && std::fabs(dl) < std::fabs(p.applied) * 0.5f;
+            p.base[0] = layout->l - (kept ? p.applied : 0);
+            p.base[1] = right + (kept && stretched ? p.applied : 0);
+            if (!kept) p.applied = 0;
+            if (p.moves >= 6 && !p.dynamic) { p.dynamic = true; Log("HUD: %s follows something, left in place", ObjName(w).c_str()); }
+        }
+        if (p.dynamic) shift = 0;
+        if (std::fabs(shift - p.applied) < 0.01f) return;
+        Margin m = *layout;
+        m.l = p.base[0] + shift;
+        if (stretched) m.r = p.base[1] - shift;
+        Call(slot, fn.setOffsets, &m);
+        p.applied = shift;
+    } else {
+        Vec2 now = *Ptr<Vec2>(w, "RenderTransform");
+        if (std::fabs(now.x - p.applied) > 0.01 && std::fabs(now.x) > 0.01) return;  // the game is animating it
+        if (std::fabs(now.x - shift) < 0.01) { p.applied = shift; return; }
+        Vec2 v{shift, now.y};
+        Call(w, fn.setTranslation, &v);
+        p.applied = shift;
+    }
+}
+
+inline void WalkHud(void* w, const Geometry& screen, float side, int depth = 0) {
+    if (!w || depth > 12) return;
+    uint16_t k = KindOf(ClassOf(w));
+    if (auto* v = Ptr<uint8_t>(w, "Visibility"); v && *v == 1) return;
+    if (IsSide(w)) return;
+    const float sw = screen.w * screen.scale;
+    HudPart* part = nullptr;
+    if (depth > 0) {
+        Geometry g = GeometryOf(w);
+        const float iw = g.w * g.scale;
+        if (iw < 1 || g.scale <= 0) return;  // not drawn yet
+        if (iw < sw * 0.6f) {
+            HudPart& p = S.hud[w];
+            if (p.ref.obj != w || !Alive(p.ref)) { p = {}; p.ref = {At<int32_t>(w, 0x0C), w, ClassOf(w), true, 0, 0}; }
+            part = &p;
+            if (!p.known) {
+                p.known = true;
+                float center = (g.x + iw / 2 - screen.x) / sw;
+                p.side = KeepsPlace(w) ? 0 : center < 0.42f ? -1 : center > 0.58f ? 1 : 0;
+                void* slot = GetObj(w, "Slot");
+                double a[4] = {-1, -1, -1, -1};
+                auto* layout = slot && (KindOf(ClassOf(slot)) & CanvasSlot) ? Ptr<Margin>(slot, "LayoutData") : nullptr;
+                if (layout) {
+                    memcpy(a, reinterpret_cast<uint8_t*>(layout) + 16, sizeof a);
+                    p.base[0] = layout->l; p.base[1] = std::fabs(a[2] - a[0]) > 0.001 ? layout->r : 0;
+                }
+                if (cfg.logWidgets && S.logged.size() < 4000)
+                    Log("HUD part %s (%s) x %.3f..%.3f y %.3f..%.3f anchors %.2f,%.2f..%.2f,%.2f -> %s", ObjName(w).c_str(), ObjName(ClassOf(w)).c_str(),
+                        (g.x - screen.x) / sw, (g.x + iw - screen.x) / sw, (g.y - screen.y) / (screen.h * screen.scale), (g.y + g.h * g.scale - screen.y) / (screen.h * screen.scale),
+                        a[0], a[1], a[2], a[3], p.side < 0 ? "left edge" : p.side > 0 ? "right edge" : "stays");
+            }
+            ShiftPart(w, *part, p.side * side / g.scale);
+            return;
+        }
+        if (KeepsPlace(w)) return;
+    }
+    if (k & Panel) {
+        if (auto* a = Ptr<Array>(w, "Slots"))
+            for (int i = 0; i < a->num; ++i)
+                if (a->data[i]) WalkHud(GetObj(a->data[i], "Content"), screen, side, depth + 1);
+    } else if (k & Widget) {
+        if (void* tree = GetObj(w, "WidgetTree")) WalkHud(GetObj(tree, "RootWidget"), screen, side, depth + 1);
+    }
+}
+
+inline void FixHud(Tracked& t) {
+    if (!fn.geometry) return;
+    Geometry screen = GeometryOf(t.obj);
+    if (cfg.logWidgets && screen.h > 0 && S.logged.insert(ObjName(t.cls) + "/hud").second)
+        Log("HUD %s: %.0fx%.0f, scale %.3f, at %.0f,%.0f", ObjName(t.cls).c_str(), screen.w, screen.h, screen.scale, screen.x, screen.y);
+    if (screen.h <= 0 || std::fabs(screen.w / screen.h - TARGET) > 0.02f) return;
+    // The free space beside the 16:9 area, in pixels.
+    float side = S.is2D ? 0 : (S.slateW / S.boxW - 1) * 0.5f * screen.w * screen.scale * cfg.hudShift;
+    WalkHud(t.obj, screen, side);
+}
+
 inline void FixWidget(Tracked& t) {
     uint16_t k = KindOf(t.cls);
     if (k & Ignored) return;
+    if (k & HudRoot) FixHud(t);
     if (GetObj(t.obj, "Slot")) { t.shown = false; return; }  // child of another widget
     uint8_t shown = 0;
     Call(t.obj, fn.inViewport, &shown);
@@ -452,6 +565,7 @@ inline void Update(void* engine) {
     }
 
     Discover();
+    if (S.frame % 600 == 0) std::erase_if(S.hud, [](auto& e) { return !Alive(e.second.ref); });
     for (auto it = S.cameras.begin(); it != S.cameras.end();) {
         if (!Alive(it->second)) { it = S.cameras.erase(it); continue; }
         if (cfg.cameras) FixCamera(it->first);

@@ -14,9 +14,9 @@ static void Tick(void* engine, float delta, bool idle) {
     fix::Update(engine);
 }
 
-static std::set<std::string> ReadList(const wchar_t* ini, const wchar_t* key, const std::set<std::string>& def) {
+static std::set<std::string> ReadList(const wchar_t* ini, const wchar_t* key, const std::set<std::string>& def, const wchar_t* section = L"Interface") {
     wchar_t buf[2048];
-    GetPrivateProfileStringW(L"Interface", key, L"?", buf, 2048, ini);
+    GetPrivateProfileStringW(section, key, L"?", buf, 2048, ini);
     if (!wcscmp(buf, L"?")) return def;
     std::set<std::string> out; std::string cur;
     for (wchar_t* p = buf;; ++p) {
@@ -38,6 +38,8 @@ static DWORD WINAPI Start(void*) {
     cfg.fullWidth = ReadList(ini.c_str(), L"FullWidth", cfg.fullWidth);
     cfg.backgrounds = flag(L"Interface", L"Backgrounds", 1);
     cfg.backgroundNames = ReadList(ini.c_str(), L"BackgroundNames", cfg.backgroundNames);
+    cfg.hudShift = float(std::min(flag(L"HUD", L"Edges", 100), 100u)) / 100.0f;
+    cfg.hudKeep = ReadList(ini.c_str(), L"Keep", cfg.hudKeep, L"HUD");
     cfg.videoZoom = float(std::clamp(flag(L"Video", L"MaxZoom", 100), 100u, 400u)) / 100.0f;
     cfg.ignore = ReadList(ini.c_str(), L"Ignore", {});
 

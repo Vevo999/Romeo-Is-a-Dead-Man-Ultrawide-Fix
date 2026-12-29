@@ -75,9 +75,11 @@ struct Property { int32_t offset = -1; uint8_t byteOffset = 0, mask = 0xFF; void
 
 inline Property FindProperty(void* cls, const char* name) {
     // Keyed by class pointer plus its name, because a freed Blueprint class can have its address reused.
-    static std::unordered_map<std::string, Property> cache;
-    char key[96];
-    snprintf(key, sizeof key, "%p.%u.%s", cls, NameId(cls), name);
+    // The name is keyed by address: callers pass string literals.
+    struct Key { void* cls; const char* name; uint32_t id; bool operator==(const Key&) const = default; };
+    struct Hash { size_t operator()(const Key& k) const { return (size_t(k.cls) >> 4) * 31 ^ size_t(k.name) * 0x9E3779B97F4A7C15ull ^ k.id; } };
+    static std::unordered_map<Key, Property, Hash> cache;
+    Key key{cls, name, NameId(cls)};
     if (auto it = cache.find(key); it != cache.end()) return it->second;
     Property r;
     for (void* s = cls; s && r.offset < 0; s = At<void*>(s, off::Super))
