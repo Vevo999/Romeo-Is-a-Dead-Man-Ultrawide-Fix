@@ -119,7 +119,7 @@ int main() {
     // HUD: parts go to the real edges and markers stay.
     vpW = 3440; for (void*& w : onScreen) w = nullptr;
     auto part = [&](const char* n, float x, float w16) { auto* w = New(uw, n); geo(w, w16, 100, 440 + x * 4 / 3, 50); return w; };
-    auto *life = part("LifeGauge", 40, 400), *ammo = part("WeaponQuick", 1500, 380), *mid = part("Notice", 800, 320), *lock = part("WB_Lockon", 200, 50), *foe = part("Bubble", 300, 60);
+    auto *life = part("LifeGauge", 40, 400), *ammo = part("WeaponQuick", 1500, 380), *mid = part("Notice", 700, 920), *lock = part("WB_Lockon", 200, 50), *foe = part("Bubble", 300, 60);
     auto* hudW = screen("WB_PlayerHUD_New_C2", {life, ammo, mid, lock, foe}); At<void*>(hudW, off::ObjClass) = Class("WB_PlayerHUD_New_C", uw);
     auto slotOf = [&](int i) { return (uint8_t*)At<Array>(At<void*>(At<void*>(hudW, 0x100), 0x30), 0x100).data[i]; };
     uint8_t* kids[] = {life, ammo, mid, lock, foe}; float at[] = {40, -420, 800, 200, 300};

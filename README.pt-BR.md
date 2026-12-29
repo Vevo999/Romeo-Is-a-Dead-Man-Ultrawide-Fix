@@ -10,7 +10,7 @@ Faz *Romeo Is a Dead Man* preencher telas 21:9 e 32:9, com o HUD e os menus na p
 
 Para a versão Steam no Windows, versão **1.5.1** do jogo. A instalação tem [4 passos](#instalação).
 
-> **Situação:** o fix roda no jogo real em 3440x1440 (21:9). Falta testar as cutscenes em vídeo, o HUD nas bordas da tela, 32:9 e o jogo completo. Se algo aparecer errado, [abra uma issue](https://github.com/Vevo999/Romeo-Is-a-Dead-Man-Ultrawide-Fix/issues).
+> **Situação:** o fix roda no jogo real em 3440x1440 (21:9). Menus, cutscenes e HUD foram conferidos nela. 32:9 e o jogo completo não foram testados. Se algo aparecer errado, [abra uma issue](https://github.com/Vevo999/Romeo-Is-a-Dead-Man-Ultrawide-Fix/issues).
 
 ## O que foi corrigido
 
@@ -29,6 +29,10 @@ Para a versão Steam no Windows, versão **1.5.1** do jogo. A instalação tem [
 
 ### Novidades desta versão
 
+- **HUD nas bordas reais da tela.** Vida, armas e avisos usam a largura toda da tela.
+- **Os fundos dos menus vão até as bordas**, sem esticar.
+- **As cutscenes em vídeo aparecem inteiras**, com laterais pretas e sem cortar nada.
+- **Sem barras pretas nos cortes de câmera** das cutscenes em tempo real.
 - **Funciona na versão 1.5.1 do jogo.** O fix anterior, que serviu de base, só funcionava na 1.4.2.
 - **Encontra o código do jogo sozinho.** Não usa endereços fixos, então atualizações pequenas do jogo podem não quebrar o fix. Se uma atualização mudar demais, ele se desliga e o jogo roda normalmente.
 - **O campo de visão vale para todas as câmeras.** Antes, as câmeras com a configuração padrão do jogo eram ignoradas.

@@ -450,7 +450,9 @@ inline void WalkHud(void* w, const Geometry& screen, float side, int depth = 0) 
             if (!p.known) {
                 p.known = true;
                 float center = (g.x + iw / 2 - screen.x) / sw;
-                p.side = KeepsPlace(w) ? 0 : center < 0.42f ? -1 : center > 0.58f ? 1 : 0;
+                // A part that crosses the middle of the screen belongs to the center.
+                bool crosses = g.x < screen.x + sw / 2 && g.x + iw > screen.x + sw / 2;
+                p.side = KeepsPlace(w) || crosses ? 0 : center < 0.42f ? -1 : center > 0.58f ? 1 : 0;
                 void* slot = GetObj(w, "Slot");
                 double a[4] = {-1, -1, -1, -1};
                 auto* layout = slot && (KindOf(ClassOf(slot)) & CanvasSlot) ? Ptr<Margin>(slot, "LayoutData") : nullptr;
