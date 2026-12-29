@@ -17,7 +17,7 @@ static uint8_t* New(void* cls, const std::string& name, bool add = true) {
     auto* o = (uint8_t*)calloc(1, 0x600); At<void*>(o, 0) = vtable; At<void*>(o, off::ObjClass) = cls; At<uint32_t>(o, off::ObjName) = Name(name);
     if (add) { At<int>(o, 0xC) = arr.numElements; items[arr.numElements++] = {o, 0, 0, 0, 0}; } return o;
 }
-static uint8_t* metaClass;
+static uint8_t* metaClass; static void* slotClass;
 static uint8_t* Class(const char* n, void* super = nullptr) { auto* c = New(metaClass, n); At<void*>(c, off::Super) = super; At<void*>(c, off::ClassCDO) = New(c, std::string("Default__") + n); At<uint32_t>(At<void*>(c, off::ClassCDO), 8) = 0x10; return c; }
 static void Prop(uint8_t* c, const char* n, int o, int mask = 0xFF) { auto* p = (uint8_t*)calloc(1, 0x80); At<uint32_t>(p, off::PropName) = Name(n); At<int>(p, off::PropOffset) = o; p[off::BoolMask] = uint8_t(mask); At<void*>(p, off::PropNext) = At<void*>(c, off::ChildProps); At<void*>(c, off::ChildProps) = p; }
 static void Func(uint8_t* c, const char* n, int parms) { auto* f = New(nullptr, n, false); At<uint16_t>(f, off::FuncParmsSize) = uint16_t(parms); At<void*>(f, off::FieldNext) = At<void*>(c, off::Children); At<void*>(c, off::Children) = f; }
@@ -30,11 +30,17 @@ static void ProcessEvent(void* o, void* f, void* p) {
     else if (n == "SetAspectRatioAxisConstraint") { At<uint8_t>(o, 0x269) |= 8; At<uint8_t>(o, 0x26A) = *(uint8_t*)p; }
     else if (n == "IsInViewport") { for (void* w : onScreen) if (w == o) *(uint8_t*)p = 1; }
     else if (n == "GetCachedGeometry") memcpy(p, (uint8_t*)o + 0x400, 20);
+    else if (n == "SpawnObject") { auto* w = New(At<void*>(p, 0), "Spawned"); At<void*>(p, 16) = w; At<double>(w, 0x310) = At<double>(w, 0x318) = 1; At<double>(w, 0x340) = At<double>(w, 0x348) = 0.5; At<float>(w, 0x360) = 1; }
+    else if (n == "AddChildToCanvas") { auto& a = At<Array>(o, 0x100); void* sl = New(slotClass, "NewSlot"); At<void*>(sl, 0x30) = At<void*>(p, 0); auto** d = new void*[a.num + 1]; memcpy(d, a.data, a.num * 8); d[a.num] = sl; a = {d, a.num + 1, a.num + 1}; At<void*>(p, 8) = sl; }
+    else if (n == "SetBrush") memcpy((uint8_t*)o + 0x180, p, 0x40);
+    else if (n == "SetColorAndOpacity") memcpy((uint8_t*)o + 0x370, p, 16);
+    else if (n == "SetRenderTransform") memcpy((uint8_t*)o + 0x300, p, 52);
+    else if (n == "SetVisibility") At<uint8_t>(o, 0x364) = *(uint8_t*)p;
     else if (n == "SetRenderScale") memcpy((uint8_t*)o + 0x310, p, 16);
     else if (n == "SetOffsets") memcpy((uint8_t*)o + 0x38, p, 16);
     else if (n == "SetDesiredSizeInViewport") memcpy((uint8_t*)o + 0x500, p, 16);
 }
-static int bad = 0;
+static int bad = 0; static void* made(int i) { return i < arr.numElements ? items[i].object : nullptr; }
 static uint8_t patchByte = 1;
 #define CHECK(x) do { if (!(x)) { ++bad; printf("FAIL line %d: %s\n", __LINE__, #x); } } while (0)
 
@@ -53,6 +59,9 @@ int main() {
     auto *imgC = Class("Image"), *brush = Class("SlateBrush"), *tex = Class("Texture2D"); Prop(imgC, "Brush", 0x180); Prop(brush, "ResourceObject", 0x20);
     Prop(imgC, "RenderTransform", 0x300); Prop(imgC, "RenderTransformPivot", 0x340);
     At<void*>(FindProperty(imgC, "Brush").raw, off::StructType) = brush;
+    slotClass = cs; auto* gs = Class("GameplayStatics"); Func(gs, "SpawnObject", 24); Func(cp, "AddChildToCanvas", 16);
+    Func(imgC, "SetBrush", 0x40); Func(imgC, "SetColorAndOpacity", 16); Func(imgC, "SetRenderTransform", 56); Func(imgC, "SetRenderOpacity", 4); Func(imgC, "SetVisibility", 1); Func(imgC, "SetRenderScale", 16); Func(cs, "SetAnchors", 32); Func(cs, "SetZOrder", 4);
+    Prop(imgC, "RenderOpacity", 0x360); Prop(imgC, "Visibility", 0x364); Prop(imgC, "ColorAndOpacity", 0x370);
     G.constrainMask = &patchByte; G.constrainField = 0x269;
     auto *E = New(eng, "E"), *V = New(vpc, "V"), *W = New(wld, "W"), *I = New(gi, "I"), *L = New(lp, "L"), *P = New(pcc, "P"), *C = New(cine, "Cam");
     At<void*>(E, 0x100) = V; At<void*>(V, 0x78) = W; At<void*>(W, 0x100) = I; void* players[] = {L}; At<Array>(I, 0x38) = {players, 1, 1}; At<void*>(L, 0x30) = P; L[0xB8] = 1; C[0x269] = 1;
@@ -77,10 +86,10 @@ int main() {
     onScreen[0] = nullptr; fix::Update(E); int n = calls["SetAnchorsInViewport"]; onScreen[0] = hud; fix::Update(E); CHECK(calls["SetAnchorsInViewport"] == n + 1);
     // Backgrounds: a difficulty menu with velvet, a box drawn on a full-size texture, a band and a button, plus a movie player.
     vpW = 3440; onScreen[0] = onScreen[1] = nullptr;
-    auto geo = [&](uint8_t* w, float gw, float gh, float x, float y) { float g[5] = {gw, gh, float(4 / 3.0), x, y}; memcpy(w + 0x400, g, 20); At<double>(w, 0x310) = At<double>(w, 0x318) = 1; At<double>(w, 0x340) = At<double>(w, 0x348) = 0.5; };
+    auto geo = [&](uint8_t* w, float gw, float gh, float x, float y) { float g[5] = {gw, gh, float(4 / 3.0), x, y}; memcpy(w + 0x400, g, 20); At<float>(w, 0x360) = 1; for (int c = 0; c < 4; ++c) At<float>(w, 0x370 + c * 4) = 1; At<double>(w, 0x310) = At<double>(w, 0x318) = 1; At<double>(w, 0x340) = At<double>(w, 0x348) = 0.5; };
     auto image = [&](const char* n, const char* r, float gw, float gh, float x, float y) { auto* w = New(imgC, n); geo(w, gw, gh, x, y); if (r) At<void*>(w, 0x1A0) = New(tex, r); return w; };
     auto screen = [&](const char* c, std::vector<uint8_t*> kids) {
-        auto *w = New(Class(c, uw), c), *tr = New(wt, "T2"), *rt = New(cp, "R2"); geo(w, 1920, 1080, 440, 0);
+        auto *w = New(Class(c, uw), c), *tr = New(wt, "T2"), *rt = New(cp, "R2"); geo(rt, 1920, 1080, 440, 0); geo(w, 1920, 1080, 440, 0);
         At<void*>(w, 0x100) = tr; At<void*>(tr, 0x30) = rt; auto** d = new void*[kids.size()];
         for (size_t i = 0; i < kids.size(); ++i) { auto* sl = New(cs, "S2"); At<void*>(sl, 0x30) = kids[i]; d[i] = sl; }
         At<Array>(rt, 0x100) = {d, int(kids.size()), int(kids.size())}; return w; };
@@ -92,9 +101,17 @@ int main() {
     const double f = 3440 / 2560.0;
     for (int i = 0; i < 3; ++i) fix::Update(E);
     CHECK(fabs(sx(velvet) - f) < 0.001 && sx(velvet) == sy(velvet)); CHECK(sx(box) == 1); CHECK(fabs(sx(mask) - f) < 0.001);
-    CHECK(fabs(sx(band) - f) < 0.001 && sy(band) == 1); CHECK(sx(button) == 1); CHECK(fabs(sx(film) - f) < 0.001 && sx(film) == sy(film)); CHECK(sx(hudFrame) == 1);
+    CHECK(fabs(sx(band) - f) < 0.001 && sy(band) == 1); CHECK(sx(button) == 1); CHECK(sx(film) == 1 && sy(film) == 1); CHECK(sx(hudFrame) == 1);
     CHECK(patchByte == 0);
-    vpW = 5120; for (int i = 0; i < 9; ++i) fix::Update(E); CHECK(fabs(sx(velvet) - 2) < 0.001); CHECK(fabs(sx(film) - 1.35) < 0.001);
+    std::vector<uint8_t*> sides; for (int i = 0; i < arr.numElements; ++i) if (made(i) && ObjName(made(i)) == "Spawned") sides.push_back((uint8_t*)made(i));
+    CHECK(sides.size() == 2);  // one pair, for the video only, and never created again
+    CHECK(At<double>(sides[0], 0x300) == -1920 && At<double>(sides[1], 0x300) == 1920 && sx(sides[0]) == -1 && sy(sides[0]) == 1);
+    CHECK(At<void*>(sides[0], 0x1A0) == At<void*>(film, 0x1A0)); CHECK(fabs(At<float>(sides[0], 0x370) - 0.45) < 0.001 && At<float>(sides[0], 0x37C) == 1); CHECK(sides[0][0x364] == 3);
+    At<void*>(film, 0x1A0) = New(tex, "MI_Film2"); fix::Update(E); CHECK(At<void*>(sides[1], 0x1A0) == At<void*>(film, 0x1A0));
+    film[0x364] = 1; fix::Update(E); CHECK(sides[0][0x364] == 1 && sides[1][0x364] == 1); film[0x364] = 0; fix::Update(E);
+    for (int i = 0; i < 9; ++i) fix::Update(E);
+    CHECK(sides[0][0x364] == 3); CHECK(calls["SpawnObject"] == 2);
+    vpW = 5120; for (int i = 0; i < 9; ++i) fix::Update(E); CHECK(fabs(sx(velvet) - 2) < 0.001); CHECK(sx(film) == 1);
     At<double>(velvet, 0x310) = 1.7; for (int i = 0; i < 9; ++i) fix::Update(E); CHECK(sx(velvet) == 1.7); At<double>(velvet, 0x310) = 2;  // animated by the game
     vpW = 2560; for (int i = 0; i < 9; ++i) fix::Update(E); CHECK(sx(velvet) == 1 && sx(film) == 1 && patchByte == 1);
     puts(bad ? "FAILED" : "all checks passed"); return bad;

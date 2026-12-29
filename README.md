@@ -10,7 +10,7 @@ Makes *Romeo Is a Dead Man* fill 21:9 and 32:9 screens, with the HUD and menus i
 
 For the Steam version on Windows, game version **1.5.1**. Install it in [4 steps](#install).
 
-> **Status:** version 1.0.0 ran in the real game at 3440x1440 (21:9). The menu background, video and camera cut changes in 1.1.0 were checked only in a simulation. 32:9 and a full playthrough are untested. If something looks wrong, please [open an issue](https://github.com/Vevo999/Romeo-Is-a-Dead-Man-Ultrawide-Fix/issues).
+> **Status:** version 1.0.0 ran in the real game at 3440x1440 (21:9). The menu background, video and camera cut changes made after it were checked only in a simulation. 32:9 and a full playthrough are untested. If something looks wrong, please [open an issue](https://github.com/Vevo999/Romeo-Is-a-Dead-Man-Ultrawide-Fix/issues).
 
 ## What it fixes
 
@@ -19,7 +19,7 @@ For the Steam version on Windows, game version **1.5.1**. Install it in [4 steps
 | **Gameplay picture** | Black bars at the sides | Fills the whole screen |
 | **Field of view** | Can crop the top and bottom when the bars are removed | Keeps the full height and shows more at the sides |
 | **Real-time cutscenes** | Black bars | Fill the screen without stretching, including right after a camera cut |
-| **Video cutscenes** | 16:9 | Zoomed without stretching. At 21:9 they fill the screen, and a strip at the top and bottom is hidden |
+| **Video cutscenes** | 16:9 | Shown whole, with nothing cropped or stretched. The sides are filled with a darker mirror image of the video |
 | **HUD** | Stretched and out of place without the bars | Keeps its 16:9 proportions, in the center |
 | **Damage numbers and markers** | Drift away from the enemy | Placed using the same 16:9 area as the HUD |
 | **Menus** | Stretched | Keep their proportions, and full-screen backgrounds are zoomed to reach the edges |
@@ -84,7 +84,8 @@ Edit `RomeoUltrawide.ini` and restart the game.
 | `[Interface] Ignore` | Screens the fix must not touch |
 | `[Interface] Backgrounds` | `0` leaves menu backgrounds in 16:9 |
 | `[Interface] BackgroundNames` | Words that identify a background picture by its name |
-| `[Video] MaxZoom` | How far videos may be zoomed. `100` shows the whole video, with empty sides |
+| `[Video] Sides` | Brightness of the mirrored sides of videos. `0` turns them off |
+| `[Video] MaxZoom` | `100` never hides anything. `135` fills 21:9 but hides the top and bottom of the video |
 | `[General] LogWidgets` | `1` writes the name of each screen to the log |
 | `[General] ScanPerFrame` | Lower is lighter. Higher corrects new screens sooner |
 
@@ -104,7 +105,7 @@ Delete `RomeoUltrawide.asi`, `RomeoUltrawide.ini`, `RomeoUltrawide.log` and `Rom
 ## Known limits
 
 - The HUD stays in the central 16:9 area and does not move to the edges.
-- At 32:9, videos do not fill the whole screen, because that would hide half of the picture. Raise `MaxZoom` to `200` to fill it anyway.
+- Menu backgrounds are zoomed, so their top and bottom edges leave the screen. Text, buttons and pictures in front of them are not affected.
 - A new screen can take a few frames to be corrected.
 - Photo mode, added after game version 1.4.2, follows the general rules and has no special handling.
 
