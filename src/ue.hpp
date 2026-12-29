@@ -22,6 +22,7 @@ constexpr size_t ClassCDO = 0x110;                                  // UClass
 constexpr size_t FuncParmsSize = 0xB6, FuncFlags = 0xB0;            // UFunction
 constexpr size_t PropNext = 0x18, PropName = 0x20, PropOffset = 0x44; // FField / FProperty
 constexpr size_t BoolByteOffset = 0x71, BoolMask = 0x73;            // FBoolProperty
+constexpr size_t StructType = 0x70;                                 // FStructProperty
 }
 constexpr uint32_t RF_CDO_OR_ARCHETYPE = 0x10 | 0x20;
 // Garbage | PendingConstruction | AsyncLoading | Unreachable
@@ -41,6 +42,8 @@ struct Globals {
     int processEventIndex = -1;
     std::vector<void**> tickSlots;   // vtable slots that hold UGameEngine::Tick
     void* tick = nullptr;
+    uint8_t* constrainMask = nullptr; // immediate byte in UCameraComponent::GetCameraView, optional
+    uint32_t constrainField = 0;      // camera field that the instruction reads
 };
 inline Globals G;
 
@@ -68,7 +71,7 @@ inline ObjectItem* Item(int32_t i) {
     return c ? &c[i & 0xFFFF] : nullptr;
 }
 
-struct Property { int32_t offset = -1; uint8_t byteOffset = 0, mask = 0xFF; };
+struct Property { int32_t offset = -1; uint8_t byteOffset = 0, mask = 0xFF; void* raw = nullptr; };
 
 inline Property FindProperty(void* cls, const char* name) {
     // Keyed by class pointer plus its name, because a freed Blueprint class can have its address reused.
@@ -80,7 +83,7 @@ inline Property FindProperty(void* cls, const char* name) {
     for (void* s = cls; s && r.offset < 0; s = At<void*>(s, off::Super))
         for (void* p = At<void*>(s, off::ChildProps); p; p = At<void*>(p, off::PropNext))
             if (NameOf(At<FName>(p, off::PropName).index) == name) {
-                r = {At<int32_t>(p, off::PropOffset), At<uint8_t>(p, off::BoolByteOffset), At<uint8_t>(p, off::BoolMask)};
+                r = {At<int32_t>(p, off::PropOffset), At<uint8_t>(p, off::BoolByteOffset), At<uint8_t>(p, off::BoolMask), p};
                 break;
             }
     return cache[key] = r;

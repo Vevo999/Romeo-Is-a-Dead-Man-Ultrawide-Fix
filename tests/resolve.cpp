@@ -30,7 +30,7 @@ int wmain(int c, wchar_t** v) {
     Relocate(m);
     ue::Globals g; std::string e; DWORD t = GetTickCount();
     bool ok = resolver::Run(m, g, e);
-    printf("ok=%d %s tick=%llX slots=%zu objects=%llX names=%llX pe=%d %lums\n", ok, e.c_str(), (unsigned long long)((uint8_t*)g.tick - m), g.tickSlots.size(),
-        (unsigned long long)((uint8_t*)g.objects - m), (unsigned long long)(g.namePool - m), g.processEventIndex, GetTickCount() - t);
+    printf("ok=%d %s tick=%llX slots=%zu objects=%llX names=%llX pe=%d constrain=%llX field=%X %lums\n", ok, e.c_str(), (unsigned long long)((uint8_t*)g.tick - m), g.tickSlots.size(),
+        (unsigned long long)((uint8_t*)g.objects - m), (unsigned long long)(g.namePool - m), g.processEventIndex, (unsigned long long)(g.constrainMask ? g.constrainMask - m : 0), g.constrainField, GetTickCount() - t);
     return !ok;
 }

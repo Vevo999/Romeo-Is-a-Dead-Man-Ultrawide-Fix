@@ -28,7 +28,7 @@ static std::set<std::string> ReadList(const wchar_t* ini, const wchar_t* key, co
 
 static DWORD WINAPI Start(void*) {
     std::wstring dir = g_dir, ini = dir + L"RomeoUltrawide.ini";
-    auto flag = [&](const wchar_t* s, const wchar_t* k, int d) { return GetPrivateProfileIntW(s, k, d, ini.c_str()); };
+    auto flag = [&](const wchar_t* s, const wchar_t* k, int d) -> unsigned { return GetPrivateProfileIntW(s, k, d, ini.c_str()); };
     using fix::cfg;
     cfg.enabled = flag(L"General", L"Enabled", 1);
     cfg.cameras = flag(L"Camera", L"Enabled", 1);
@@ -36,6 +36,9 @@ static DWORD WINAPI Start(void*) {
     cfg.logWidgets = flag(L"General", L"LogWidgets", 0);
     cfg.scanPerFrame = flag(L"General", L"ScanPerFrame", 65536);
     cfg.fullWidth = ReadList(ini.c_str(), L"FullWidth", cfg.fullWidth);
+    cfg.backgrounds = flag(L"Interface", L"Backgrounds", 1);
+    cfg.backgroundNames = ReadList(ini.c_str(), L"BackgroundNames", cfg.backgroundNames);
+    cfg.videoZoom = float(std::clamp(flag(L"Video", L"MaxZoom", 135), 100u, 400u)) / 100.0f;
     cfg.ignore = ReadList(ini.c_str(), L"Ignore", {});
 
     fix::logFile = _wfopen((dir + L"RomeoUltrawide.log").c_str(), L"w");

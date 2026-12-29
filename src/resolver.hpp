@@ -87,6 +87,13 @@ inline bool Run(uint8_t* base, ue::Globals& g, std::string& error) {
         }
     }
     if (g.processEventIndex < 0) { error = "ProcessEvent not found"; return false; }
+
+    // UCameraComponent::GetCameraView copies bConstrainAspectRatio to the view: "and ecx, 1". Optional.
+    int hits = 0;
+    Scan(text, {0x89,-1,-1,0x0F,0xB6,-1,-1,-1,0,0,0x33,-1,-1,0x83,-1,0x01}, [&](uint8_t* p) {
+        ++hits; g.constrainMask = p + 15; g.constrainField = *reinterpret_cast<uint32_t*>(p + 6); return true;
+    });
+    if (hits != 1) g.constrainMask = nullptr;
     return true;
 }
 }  // namespace resolver

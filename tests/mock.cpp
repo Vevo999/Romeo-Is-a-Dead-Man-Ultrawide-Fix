@@ -29,10 +29,13 @@ static void ProcessEvent(void* o, void* f, void* p) {
     else if (n == "SetConstraintAspectRatio") At<uint8_t>(o, 0x269) = (At<uint8_t>(o, 0x269) & ~1) | *(uint8_t*)p;
     else if (n == "SetAspectRatioAxisConstraint") { At<uint8_t>(o, 0x269) |= 8; At<uint8_t>(o, 0x26A) = *(uint8_t*)p; }
     else if (n == "IsInViewport") { for (void* w : onScreen) if (w == o) *(uint8_t*)p = 1; }
+    else if (n == "GetCachedGeometry") memcpy(p, (uint8_t*)o + 0x400, 20);
+    else if (n == "SetRenderScale") memcpy((uint8_t*)o + 0x310, p, 16);
     else if (n == "SetOffsets") memcpy((uint8_t*)o + 0x38, p, 16);
     else if (n == "SetDesiredSizeInViewport") memcpy((uint8_t*)o + 0x500, p, 16);
 }
 static int bad = 0;
+static uint8_t patchByte = 1;
 #define CHECK(x) do { if (!(x)) { ++bad; printf("FAIL line %d: %s\n", __LINE__, #x); } } while (0)
 
 int main() {
@@ -45,6 +48,12 @@ int main() {
     Func(cam, "SetConstraintAspectRatio", 1); Func(cam, "SetAspectRatioAxisConstraint", 1);
     Prop(uw, "WidgetTree", 0x100); Prop(uw, "Slot", 0x28); Prop(ps, "Content", 0x30); Prop(cs, "LayoutData", 0x38); Prop(pw, "Slots", 0x100); Prop(wt, "RootWidget", 0x30);
     Func(uw, "IsInViewport", 1); Func(uw, "SetDesiredSizeInViewport", 16); Func(uw, "SetAlignmentInViewport", 16); Func(uw, "SetAnchorsInViewport", 32); Func(cs, "SetOffsets", 16); Func(lib, "GetViewportSize", 24); Func(lib, "GetViewportScale", 12);
+    for (const char* n : {"RenderTransform", "RenderTransformPivot"}) Prop(uw, n, n[15] ? 0x340 : 0x300);
+    Func(uw, "SetRenderScale", 16); Func(uw, "GetCachedGeometry", 0x38);
+    auto *imgC = Class("Image"), *brush = Class("SlateBrush"), *tex = Class("Texture2D"); Prop(imgC, "Brush", 0x180); Prop(brush, "ResourceObject", 0x20);
+    Prop(imgC, "RenderTransform", 0x300); Prop(imgC, "RenderTransformPivot", 0x340);
+    At<void*>(FindProperty(imgC, "Brush").raw, off::StructType) = brush;
+    G.constrainMask = &patchByte; G.constrainField = 0x269;
     auto *E = New(eng, "E"), *V = New(vpc, "V"), *W = New(wld, "W"), *I = New(gi, "I"), *L = New(lp, "L"), *P = New(pcc, "P"), *C = New(cine, "Cam");
     At<void*>(E, 0x100) = V; At<void*>(V, 0x78) = W; At<void*>(W, 0x100) = I; void* players[] = {L}; At<Array>(I, 0x38) = {players, 1, 1}; At<void*>(L, 0x30) = P; L[0xB8] = 1; C[0x269] = 1;
     auto *hudC = Class("WB_PlayerHUD_New_C", uw), *fadeC = Class("WB_Fade_C", uw);
@@ -66,5 +75,27 @@ int main() {
     items[At<int>(C, 0xC)].object = nullptr; memset(C, 0xDD, 0x600); fix::Update(E); CHECK(fix::S.cameras.empty()); // destroyed object
     vpW = 2560; for (int i = 0; i < 31; ++i) fix::Update(E); CHECK(At<float>(slot, 0x38) == 0 && At<double>(hud, 0x500) == 1920); // back to 16:9
     onScreen[0] = nullptr; fix::Update(E); int n = calls["SetAnchorsInViewport"]; onScreen[0] = hud; fix::Update(E); CHECK(calls["SetAnchorsInViewport"] == n + 1);
+    // Backgrounds: a difficulty menu with velvet, a box drawn on a full-size texture, a band and a button, plus a movie player.
+    vpW = 3440; onScreen[0] = onScreen[1] = nullptr;
+    auto geo = [&](uint8_t* w, float gw, float gh, float x, float y) { float g[5] = {gw, gh, float(4 / 3.0), x, y}; memcpy(w + 0x400, g, 20); At<double>(w, 0x310) = At<double>(w, 0x318) = 1; At<double>(w, 0x340) = At<double>(w, 0x348) = 0.5; };
+    auto image = [&](const char* n, const char* r, float gw, float gh, float x, float y) { auto* w = New(imgC, n); geo(w, gw, gh, x, y); if (r) At<void*>(w, 0x1A0) = New(tex, r); return w; };
+    auto screen = [&](const char* c, std::vector<uint8_t*> kids) {
+        auto *w = New(Class(c, uw), c), *tr = New(wt, "T2"), *rt = New(cp, "R2"); geo(w, 1920, 1080, 440, 0);
+        At<void*>(w, 0x100) = tr; At<void*>(tr, 0x30) = rt; auto** d = new void*[kids.size()];
+        for (size_t i = 0; i < kids.size(); ++i) { auto* sl = New(cs, "S2"); At<void*>(sl, 0x30) = kids[i]; d[i] = sl; }
+        At<Array>(rt, 0x100) = {d, int(kids.size()), int(kids.size())}; return w; };
+    auto *velvet = image("Image_1", "T_Velvet", 1920, 1080, 440, 0), *box = image("Image_2", "T_ChocorateBox", 1920, 1080, 440, 0), *mask = image("Image_3", "T_UI_Difficulty_BGMask", 1920, 1080, 440, 0);
+    auto *band = image("Image_4", nullptr, 1920, 80, 440, 1300), *button = image("BG_Button", "T_BG", 300, 80, 500, 900), *film = image("Image_5", "MI_Film", 1920, 1080, 440, 0), *hudFrame = image("Scope", "T_Scope", 1920, 1080, 440, 0);
+    auto *inner = screen("WB_Difficulty_Body_C", {velvet, box, mask, band, button}); auto *menu = screen("WB_Difficulty_Menu_C", {inner});
+    onScreen[0] = menu; onScreen[2] = screen("WB_MoviePlayer_C", {film}); onScreen[3] = screen("WB_PlayerHUD_X_C", {hudFrame});
+    auto sx = [](uint8_t* w) { return At<double>(w, 0x310); }; auto sy = [](uint8_t* w) { return At<double>(w, 0x318); };
+    const double f = 3440 / 2560.0;
+    for (int i = 0; i < 3; ++i) fix::Update(E);
+    CHECK(fabs(sx(velvet) - f) < 0.001 && sx(velvet) == sy(velvet)); CHECK(sx(box) == 1); CHECK(fabs(sx(mask) - f) < 0.001);
+    CHECK(fabs(sx(band) - f) < 0.001 && sy(band) == 1); CHECK(sx(button) == 1); CHECK(fabs(sx(film) - f) < 0.001 && sx(film) == sy(film)); CHECK(sx(hudFrame) == 1);
+    CHECK(patchByte == 0);
+    vpW = 5120; for (int i = 0; i < 9; ++i) fix::Update(E); CHECK(fabs(sx(velvet) - 2) < 0.001); CHECK(fabs(sx(film) - 1.35) < 0.001);
+    At<double>(velvet, 0x310) = 1.7; for (int i = 0; i < 9; ++i) fix::Update(E); CHECK(sx(velvet) == 1.7); At<double>(velvet, 0x310) = 2;  // animated by the game
+    vpW = 2560; for (int i = 0; i < 9; ++i) fix::Update(E); CHECK(sx(velvet) == 1 && sx(film) == 1 && patchByte == 1);
     puts(bad ? "FAILED" : "all checks passed"); return bad;
 }

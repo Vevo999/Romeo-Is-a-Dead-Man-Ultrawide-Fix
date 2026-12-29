@@ -2,6 +2,7 @@
 #pragma once
 #include "ue.hpp"
 #include <cmath>
+#include <algorithm>
 #include <cstdarg>
 #include <set>
 
@@ -13,6 +14,9 @@ struct Config {
     int scanPerFrame = 65536;
     std::set<std::string> fullWidth{"WB_Fade_C", "WB_CinemaScope_C", "WB_CinematicPauseMenu_C", "WB_SimplePauseMenu_C", "WB_PauseMenu_Option2_C"};
     std::set<std::string> ignore;
+    bool backgrounds = true;    // zoom 16:9 menu backgrounds until they cover the screen
+    float videoZoom = 1.35f;    // highest zoom for pre-recorded videos, 1 = show the whole 16:9 video
+    std::set<std::string> backgroundNames{"bg", "back", "black", "fade", "mask", "noise", "blur", "vignette"};
 };
 inline Config cfg;
 inline FILE* logFile = nullptr;
@@ -23,34 +27,35 @@ inline void Log(const char* f, ...) {
 }
 
 constexpr float TARGET = 16.0f / 9.0f;
-enum Kind : uint8_t { None = 0, Camera = 1, Widget = 2, Panel = 4, CanvasSlot = 8, Paper = 16, FullWidth = 32, Ignored = 64, Known = 128 };
+enum Kind : uint16_t { None = 0, Camera = 1, Widget = 2, Panel = 4, CanvasSlot = 8, Paper = 16, FullWidth = 32, Ignored = 64, Known = 128, Image = 256, Hud = 512, Movie = 1024 };
 
 struct Vec2 { double x, y; };
 struct Anchors { Vec2 min, max; };
 struct Margin { float l, t, r, b; };
 
 struct Functions {
-    void *setConstraint{}, *setAxis{}, *inViewport{}, *setSize{}, *setAlign{}, *setAnchors{}, *setOffsets{}, *vpSize{}, *vpScale{}, *layoutCDO{};
+    void *setConstraint{}, *setAxis{}, *inViewport{}, *setSize{}, *setAlign{}, *setAnchors{}, *setOffsets{}, *vpSize{}, *vpScale{}, *layoutCDO{}, *geometry{}, *setScale{};
 };
 inline Functions fn;
 
-struct Tracked { int32_t index; void* obj; void* cls; bool shown; float w, h; };
+struct Tracked { int32_t index; void* obj; void* cls; bool shown; float w, h; int age = 0; };
 struct State {
     bool ready = false, failed = false, touched = false, is2D = false;
     int retry = 0, cursor = 0;
     uint32_t frame = 0;
     float slateW = 0, slateH = 0, boxW = 0, boxH = 0;
-    std::unordered_map<void*, std::pair<uint32_t, uint8_t>> kinds;
+    std::unordered_map<void*, std::pair<uint32_t, uint16_t>> kinds;
     std::unordered_map<void*, Tracked> cameras, widgets;
     std::set<std::string> logged;
+    std::unordered_map<void*, std::pair<double, double>> scaled;  // render scale that the fix gave to a widget
 };
 inline State S;
 
-inline uint8_t KindOf(void* cls) {
+inline uint16_t KindOf(void* cls) {
     auto& e = S.kinds[cls];
     uint32_t id = NameId(cls);
     if ((e.second & Known) && e.first == id) return e.second;
-    uint8_t k = Known;
+    uint16_t k = Known;
     for (void* c = cls; c; c = At<void*>(c, off::Super)) {
         std::string n = ObjName(c);
         if (n == "CameraComponent") k |= Camera;
@@ -58,6 +63,9 @@ inline uint8_t KindOf(void* cls) {
         else if (n == "PanelWidget") k |= Panel;
         else if (n == "CanvasPanelSlot") k |= CanvasSlot;
         else if (n == "PaperCharacter") k |= Paper;
+        else if (n == "Image") k |= Image;
+        if (n.starts_with("WB_") && n.find("HUD") != n.npos) k |= Hud;
+        if (n.starts_with("WB_") && n.find("Movie") != n.npos) k |= Movie;
         if (cfg.fullWidth.count(n)) k |= FullWidth;
         if (cfg.ignore.count(n)) k |= Ignored;
     }
@@ -109,6 +117,14 @@ inline void Init() {
     NeedProperty(uw, "WidgetTree"); NeedProperty(uw, "Slot"); NeedProperty(slot, "LayoutData"); NeedProperty(slot, "Content");
     NeedProperty(panel, "Slots"); NeedProperty(tree, "RootWidget");
     if (!fn.layoutCDO) S.failed = true;
+    fn.setScale = Need(uw, "SetRenderScale", 16);
+    fn.geometry = FindFunction(uw, "GetCachedGeometry");
+    NeedProperty(uw, "RenderTransform"); NeedProperty(uw, "RenderTransformPivot");
+    int g = fn.geometry ? At<uint16_t>(fn.geometry, off::FuncParmsSize) : 0;
+    if (g < 0x30 || g > 0x60) { Log("WARNING: GetCachedGeometry has %d bytes. Backgrounds stay 16:9.", g); fn.geometry = nullptr; }
+    auto c = FindProperty(cam, "bConstrainAspectRatio");
+    if (G.constrainMask && (uint32_t(c.offset + c.byteOffset) != G.constrainField || c.mask != 1)) G.constrainMask = nullptr;
+    Log("Camera cuts: %s", G.constrainMask ? "immediate" : "by scan");
     S.ready = !S.failed;
     Log(S.ready ? "Ready. The fix is active." : "The game changed too much for this version. The fix stays off.");
 }
@@ -133,7 +149,7 @@ inline void Discover() {
         if (!it || !it->object || (it->flags & ITEM_SKIP)) continue;
         void* o = it->object; void* cls = ClassOf(o);
         if (!cls || (At<uint32_t>(o, off::ObjFlags) & RF_CDO_OR_ARCHETYPE)) continue;
-        uint8_t k = KindOf(cls);
+        uint16_t k = KindOf(cls);
         if (!(k & (Camera | Widget))) continue;
         auto& map = (k & Camera) ? S.cameras : S.widgets;
         auto [e, added] = map.try_emplace(o, Tracked{i, o, cls, false, 0, 0});
@@ -156,7 +172,7 @@ inline void FixCamera(void* cam) {
 // Fades and cinema bars nested in a 16:9 screen are stretched back over the whole monitor.
 inline void Widen(void* w, float side, int depth = 0) {
     if (!w || depth > 64) return;
-    uint8_t k = KindOf(ClassOf(w));
+    uint16_t k = KindOf(ClassOf(w));
     if (k & FullWidth) {
         void* slot = GetObj(w, "Slot");
         if (slot && (KindOf(ClassOf(slot)) & CanvasSlot)) {
@@ -170,8 +186,89 @@ inline void Widen(void* w, float side, int depth = 0) {
                 if (a->data[i]) Widen(GetObj(a->data[i], "Content"), side, depth + 1);
 }
 
+// ---- backgrounds and videos -------------------------------------------------
+// A picture that covers the whole 16:9 area is zoomed, with its proportions kept, until it covers the screen.
+
+// First members of FGeometry.
+struct alignas(16) Geometry { float w, h, scale, x, y; uint8_t rest[0x60]; };
+inline Geometry GeometryOf(void* w) { Geometry g{}; Call(w, fn.geometry, &g); return g; }
+
+inline void SetScale(void* w, double x, double y) {
+    Vec2& now = Ptr<Vec2>(w, "RenderTransform")[1];  // Translation, Scale, ...
+    Vec2 pivot = *Ptr<Vec2>(w, "RenderTransformPivot");
+    auto same = [](double a, double b) { return std::fabs(a - b) < 0.001; };
+    if (!same(pivot.x, 0.5) || !same(pivot.y, 0.5) || (same(now.x, x) && same(now.y, y))) return;
+    auto it = S.scaled.find(w);
+    bool ours = it != S.scaled.end() && same(now.x, it->second.first) && same(now.y, it->second.second);
+    if (!ours && !(same(now.x, 1) && same(now.y, 1))) return;  // the game is animating it
+    Vec2 v{x, y};
+    Call(w, fn.setScale, &v);
+    S.scaled[w] = {x, y};
+}
+
+inline std::string Lower(std::string s) { for (char& c : s) c = char(tolower(c)); return s; }
+
+struct Walk { Geometry screen; std::string cls; bool hud, first = true; };
+
+inline void FixImage(void* w, Walk& ctx, bool movie) {
+    Geometry g = GeometryOf(w);
+    const float sw = ctx.screen.w * ctx.screen.scale, sh = ctx.screen.h * ctx.screen.scale;
+    const float iw = g.w * g.scale, ih = g.h * g.scale;
+    if (iw < 1 || ih < 1) return;  // not drawn yet
+    bool first = ctx.first && !ctx.hud;
+    ctx.first = false;
+    if (iw < sw * 0.98f || std::fabs((g.x + iw / 2) - (ctx.screen.x + sw / 2)) > sw * 0.02f) return;
+
+    void* res = nullptr;
+    auto brush = FindProperty(ClassOf(w), "Brush");
+    if (brush.raw)
+        if (void* type = At<void*>(brush.raw, off::StructType)) {
+            auto r = FindProperty(type, "ResourceObject");
+            if (r.offset >= 0) res = At<void*>(w, brush.offset + r.offset);
+        }
+    std::string name = ObjName(w), resName = res ? ObjName(res) : "", key = Lower(name + " " + resName);
+    bool named = false;
+    for (auto& t : cfg.backgroundNames) named |= key.find(Lower(t)) != key.npos;
+    const bool whole = ih >= sh * 0.98f;
+    const bool video = whole && (movie || (res && ObjName(ClassOf(res)) == "MediaTexture"));
+    const bool band = !whole && (ih <= sh * 0.12f || (ih <= sh * 0.25f && (named || !res)));
+
+    double zoom = std::max(1.0, double(S.slateW / S.boxW * sw / iw)), x = 1, y = 1;
+    if (video) x = y = std::min(zoom, double(cfg.videoZoom));
+    else if (whole && (first || named || !res)) x = y = zoom;
+    else if (band) x = zoom;
+    if (cfg.logWidgets && S.logged.size() < 2000 && S.logged.insert(ctx.cls + "/" + name + "/" + resName).second)
+        Log("  %s: %s [%s] %.0fx%.0f of %.0fx%.0f%s -> %.3f x %.3f", ctx.cls.c_str(), name.c_str(), resName.c_str(), iw, ih, sw, sh,
+            video ? " video" : first ? " first" : "", x, y);
+    if (x > 1 || S.scaled.count(w)) SetScale(w, x, y);
+}
+
+inline void WalkImages(void* w, Walk& ctx, bool movie, int depth = 0) {
+    if (!w || depth > 64) return;
+    uint16_t k = KindOf(ClassOf(w));
+    if (k & (Ignored | FullWidth)) return;
+    if (k & Image) return FixImage(w, ctx, movie);
+    if (k & Panel) {
+        if (auto* a = Ptr<Array>(w, "Slots"))
+            for (int i = 0; i < a->num; ++i)
+                if (a->data[i]) WalkImages(GetObj(a->data[i], "Content"), ctx, movie, depth + 1);
+    } else if (k & Widget) {
+        if (void* tree = GetObj(w, "WidgetTree")) WalkImages(GetObj(tree, "RootWidget"), ctx, movie || (k & Movie), depth + 1);
+    }
+}
+
+inline void FixBackgrounds(Tracked& t, uint16_t k) {
+    if (!cfg.backgrounds || !fn.geometry || (k & FullWidth)) return;
+    Walk ctx{GeometryOf(t.obj), ObjName(t.cls), bool(k & Hud)};
+    float aspect = ctx.screen.h > 0 ? ctx.screen.w / ctx.screen.h : 0;
+    if (cfg.logWidgets && t.age == 10 && S.logged.insert(ctx.cls + "/geometry").second)
+        Log("  %s: %.0fx%.0f, scale %.3f, at %.0f,%.0f", ctx.cls.c_str(), ctx.screen.w, ctx.screen.h, ctx.screen.scale, ctx.screen.x, ctx.screen.y);
+    if (std::fabs(aspect - TARGET) > 0.02f) return;  // the 16:9 size is not in effect yet
+    WalkImages(t.obj, ctx, false);
+}
+
 inline void FixWidget(Tracked& t) {
-    uint8_t k = KindOf(t.cls);
+    uint16_t k = KindOf(t.cls);
     if (k & Ignored) return;
     if (GetObj(t.obj, "Slot")) { t.shown = false; return; }  // child of another widget
     uint8_t shown = 0;
@@ -180,6 +277,8 @@ inline void FixWidget(Tracked& t) {
     bool refresh = !t.shown || t.w != S.slateW || t.h != S.slateH || (S.frame + t.index) % 30 == 0;
     if (refresh || (S.frame + t.index) % 8 == 0)
         if (void* tree = GetObj(t.obj, "WidgetTree")) Widen(GetObj(tree, "RootWidget"), (S.slateW - S.boxW) * 0.5f);
+    t.age = t.shown ? t.age + 1 : 0;
+    if (t.age < 20 || (S.frame + t.index) % 8 == 0) FixBackgrounds(t, k);
     if (!refresh) return;
     if (cfg.logWidgets) {
         std::string n = ObjName(t.cls);
@@ -233,6 +332,15 @@ inline void Update(void* engine) {
     }
     if (now2D != S.is2D) Log(now2D ? "2D ship section: keeping 16:9" : "3D section: full width");
     S.is2D = now2D;
+    if (cfg.cameras && G.constrainMask) {
+        uint8_t want = (now2D || !wide) ? 1 : 0;
+        DWORD old;
+        if (*G.constrainMask != want && VirtualProtect(G.constrainMask, 1, PAGE_EXECUTE_READWRITE, &old)) {
+            *G.constrainMask = want;
+            VirtualProtect(G.constrainMask, 1, old, &old);
+            FlushInstructionCache(GetCurrentProcess(), G.constrainMask, 1);
+        }
+    }
 
     Discover();
     for (auto it = S.cameras.begin(); it != S.cameras.end();) {
